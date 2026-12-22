@@ -10,6 +10,9 @@
 # already does this at its end, so this is for a failed or repeated delivery. Takes come from shots.json.
 # Submit from the repo root:
 #   sbatch hpc/4_deliver.sbatch
+
+# 3_render.sbatch includes a deliver step at the end, so this is only for a failed or repeated delivery.
+
 SHOT="${SHOT:-atom}"
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/hpc/config.sh"
