@@ -8,9 +8,9 @@
       "script": "mlkl_fret.py",
       "blend": "mlkl-fret.blend",
       "fps": 24,
-      "count": 792,
+      "count": 840,
       "loop": false,
-      "render": "1-792",
+      "render": "1-840",
       "take": "take-01",
       "overlay": {
         "blend": "mlkl-fret-labels.blend",
@@ -31,9 +31,9 @@
         24
       ],
       "posters": {
-        "mlkl-fret-poster-resting.png": 60,
-        "mlkl-fret-poster-fret.png": 500,
-        "mlkl-fret-poster-membrane.png": 750
+        "mlkl-fret-poster-resting.png": 270,
+        "mlkl-fret-poster-fret.png": 666,
+        "mlkl-fret-poster-membrane.png": 830
       }
     }
   }
