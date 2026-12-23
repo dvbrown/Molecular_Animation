@@ -9,11 +9,15 @@ Run every command below from the repo root. Logs go to `logs/`, one `.out` and o
 | --- | --- |
 | `1_setup_login_node.sh` | builds the image; run once |
 | `2_smoke_test.sbatch` | checks the GPU, the tests, a build and one small still (about 2 minutes) |
-| `3_render.sbatch` | **the whole film**: frames, labels, then MP4, WebM and posters |
-| `4_deliver.sbatch` | makes the films again from finished frames, without a GPU |
-| `5_still.sbatch` | a few full-quality stills, to check a scene before rendering it |
+| `<shot>/3_render.sbatch` | **the whole film**: frames, labels, then MP4, WebM and posters |
+| `<shot>/4_deliver.sbatch` | makes the films again from finished frames, without a GPU |
+| `<shot>/5_still.sbatch` | a few full-quality stills, to check a scene before rendering it |
+| `render.sh` | the steps of every film's `3_render.sbatch` |
 | `config.sh` | your cluster's paths and modules, made from `config.example.sh`; git ignores it |
 | `gpu_check.sh` | used by the GPU jobs: stops them if Blender finds no GPU |
+
+Each film has its own folder, `atom/` or `mlkl-fret/`; the commands below use ATOM. For a new film, copy a folder, then
+change `SHOT`, the job names, the example commands and, in `3_render.sbatch`, `--array` to one task per 40 frames.
 
 The GPU, partition, time and memory are the `#SBATCH` lines at the top of each script. They ask for one P100 per job;
 for another GPU, add for example `--gres=gpu:A30:1` after `sbatch`. Use one GPU type for a whole take.
@@ -34,22 +38,21 @@ Git ignores `.blend` files. Either copy them from the Mac (run this there):
 or build them here with `pipeline.py build <name>` inside the image. Never replace them partway through a take.
 
 ## 3. Check a few stills
-    SHOT=atom FRAMES="379 395 450" sbatch hpc/5_still.sbatch
+    FRAMES="379 395 450" sbatch hpc/atom/5_still.sbatch
 
 They are written to `renders/<shot>/dev/`.
 
 ## 4. Render the film
 Set new numbers for `take` and `overlay.take` in the shot's `shots.json`, then:
 
-    sbatch hpc/3_render.sbatch
+    sbatch hpc/atom/3_render.sbatch
 
 This is an array of 22 tasks, 40 frames each, on at most 8 GPUs at once. Each task renders its frames and their labels,
-and the last one to finish makes the films in `delivery/<shot>/`. For another shot, put `SHOT=<name>` in front; if it is
-not 852 frames long, also change `--array` to one task per 40 frames.
+and the last one to finish makes the films in `delivery/<shot>/`.
 
-- **A task failed or timed out:** `sbatch --array=7 hpc/3_render.sbatch` runs task 7 again. Finished frames are skipped.
-- **Only the films failed:** `sbatch hpc/4_deliver.sbatch`.
-- **Time a few frames first:** `TAKE=take-90 FRAMES=700-702 sbatch --array=1 hpc/3_render.sbatch`.
+- **A task failed or timed out:** `sbatch --array=7 hpc/atom/3_render.sbatch` runs task 7 again. Finished frames are skipped.
+- **Only the films failed:** `sbatch hpc/atom/4_deliver.sbatch`.
+- **Time a few frames first:** `TAKE=take-90 FRAMES=700-702 sbatch --array=1 hpc/atom/3_render.sbatch`.
 - **The labels fail** (EEVEE may not start on a headless node): render them on the Mac, copy `renders/<shot>/labels-NN/`
   here, then run `4_deliver.sbatch`.
 

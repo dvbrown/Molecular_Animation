@@ -1,30 +1,12 @@
-#!/usr/bin/env bash
-#SBATCH --job-name=molanim-render
-#SBATCH --partition=gpuq
-#SBATCH --gres=gpu:P100:1
-#SBATCH --array=1-22%8
-#SBATCH --time=04:00:00
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=24G
-#SBATCH --mail-type=END,FAIL
-#SBATCH --error=logs/%x-%A_%a.err
-#SBATCH --output=logs/%x-%A_%a.out
-
-# The whole film: full-quality frames, then their labels, then the MP4, WebM and posters in delivery/<shot>/.
-# 22 tasks of 40 frames cover ATOM's 852, on at most 8 GPUs at once (%8). The task that finishes the last chunk
-# makes the films. The take numbers come from the shot's shots.json (`take` and `overlay.take`).
-# Submit from the repo root:
-#   sbatch hpc/3_render.sbatch                                             the whole film
-#   sbatch --array=7 hpc/3_render.sbatch                                   task 7 again
-#   TAKE=take-90 FRAMES=700-702 sbatch --array=1 hpc/3_render.sbatch       a few frames, as a test: no films made
-# Frames already in the take are skipped, so resubmitting resumes it. Never rebuild the scene during a take:
-# after a rebuild, put new take numbers in shots.json.
+# Sourced by hpc/<shot>/3_render.sbatch, which sets SHOT and the #SBATCH lines. Renders this array task's frames and
+# labels; the task that finishes the last chunk makes the films. The take numbers come from the shot's shots.json
+# (`take` and `overlay.take`). Frames already in the take are skipped, so resubmitting resumes it. Never rebuild the
+# scene during a take: after a rebuild, put new take numbers in shots.json.
 # =============================================================================
 # STEP 1: SETUP
 # =============================================================================
 
-# The film to render (its folder in projects/), and how many frames each task takes.
-SHOT="${SHOT:-atom}"
+# How many frames each task takes. SHOT, the film's folder in projects/, is set by the job script.
 CHUNK=40
 
 # Stop at the first error, so a failed render is never followed by a delivery.
@@ -91,11 +73,11 @@ echo "== $FINISHED of $CHUNKS chunks finished"
 
 # When every chunk is finished, make the films: the frames become MP4, WebM and poster images in delivery/<shot>/,
 # first without labels, then with the labels laid on top. If two tasks finish together, only one of them can create
-# the 'deliver' folder, so the films are made once. If delivery fails, the frames are safe: run hpc/4_deliver.sbatch.
+# the 'deliver' folder, so the films are made once. If delivery fails, the frames are safe: run hpc/$SHOT/4_deliver.sbatch.
 if [ "$FINISHED" -eq "$CHUNKS" ] && [ -d "$DONE/deliver" ]; then
-  echo "== films already made, or being made by another task: to make them again, sbatch hpc/4_deliver.sbatch"
+  echo "== films already made, or being made by another task: to make them again, sbatch hpc/$SHOT/4_deliver.sbatch"
 elif [ "$FINISHED" -eq "$CHUNKS" ] && mkdir "$DONE/deliver"; then
   echo "== deliver"
-  RUN python3 pipeline.py deliver "$SHOT" || { rmdir "$DONE/deliver"; echo "deliver failed: sbatch hpc/4_deliver.sbatch"; exit 1; }
+  RUN python3 pipeline.py deliver "$SHOT" || { rmdir "$DONE/deliver"; echo "deliver failed: sbatch hpc/$SHOT/4_deliver.sbatch"; exit 1; }
   echo "== films are in delivery/$SHOT"
 fi

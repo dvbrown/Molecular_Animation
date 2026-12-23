@@ -7,8 +7,9 @@
 #SBATCH --mem=24G
 #SBATCH --error=logs/%x-%j.err
 #SBATCH --output=logs/%x-%j.out
-# Full-quality stills of a built shot, into renders/<shot>/dev/. Submit from the repo root:
-#   SHOT=<shot> FRAMES="<frame> <frame> ..." sbatch hpc/5_still.sbatch
+# Full-quality stills of the built scene, into renders/atom/dev/. Submit from the repo root:
+#   FRAMES="379 395 450" sbatch hpc/atom/5_still.sbatch
+SHOT=atom
 set -euo pipefail
 source "$SLURM_SUBMIT_DIR/hpc/config.sh"
 if [ -n "$MODULES" ]; then module load $MODULES; fi
