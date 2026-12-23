@@ -657,6 +657,115 @@ def transfer_arc(start, end, frames, bow=3.5):
     return a[None] + (b - a)[None] * u[:, None] + side[None] * (bow * np.sin(math.pi * u))[:, None]
 
 
+# The conjugated system of a GFP-family chromophore: the phenolate ring, the bridge and the imidazolinone.
+# Its long axis is what the transition dipole runs along; the rest of the residue (CR2's and NRQ's tails,
+# NRQ's methionine) is saturated and would tilt a whole-residue axis away from it.
+CONJUGATED = ('CA2', 'CB2', 'CG2', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ', 'OH', 'C1', 'N2', 'N3', 'C2', 'O2')
+
+
+def transition_dipole(barrel, chromophore_mask, matrix=None):
+    """Unit transition-dipole direction of a fluorescent protein's chromophore: the long axis of its
+    conjugated system (the phenolate ring through the imidazolinone), optionally after `matrix`.
+
+    **An approximation, not a measurement.** The true S0-S1 dipole of a GFP-family chromophore lies a few
+    degrees off this axis; nothing here is accurate enough to quote an angle from.
+    """
+    mask = np.asarray(chromophore_mask, bool)
+    ring = mask & np.isin(np.asarray(barrel['name']), CONJUGATED)
+    if ring.sum() < 6:
+        raise ValueError(f'only {int(ring.sum())} conjugated atoms found: check the chromophore naming')
+    X = np.asarray(barrel['xyz'], float)[ring]
+    if matrix is not None:
+        X = St.transform(X, matrix)
+    return principal_axis(X)
+
+
+def orientation_factor(donor_dipole, acceptor_dipole, separation):
+    """kappa^2 for a donor and acceptor dipole separated by the vector `separation`: the orientation term of
+    the Foerster rate. 4 is head to tail, 1 is parallel side by side, 0 is perpendicular, and 2/3 is the
+    free-rotation average that FRET measurements usually assume."""
+    d, a = unit(donor_dipole), unit(acceptor_dipole)
+    r = unit(separation)
+    return float(d @ a - 3.0 * (d @ r) * (a @ r)) ** 2
+
+
+def arrow_mesh(length=1.0, shaft=0.055, head=0.17, head_width=0.13, sides=12):
+    """A double-headed arrow of `length` along +Z, centred on the origin: the symbol this film uses for a
+    transition dipole. Closed, so a glowing surface shows no hole.
+
+    `shaft`, `head` and `head_width` are fractions of `length`, so an arrow keeps its proportions at any
+    size. Returns (vertices, faces)."""
+    half = length / 2
+    shaft, head, head_width = shaft * length, head * length, head_width * length
+    ring = np.array([[math.cos(t), math.sin(t), 0.0] for t in np.linspace(0, 2 * math.pi, sides, endpoint=False)])
+    verts, faces = [], []
+
+    def add_ring(radius, z):
+        start = len(verts)
+        verts.extend(ring * radius + [0.0, 0.0, z])
+        return start
+
+    def band(a, b, flip=False):
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.append((a + j, a + i, b + i, b + j) if flip else (a + i, a + j, b + j, b + i))
+    a = add_ring(shaft, -(half - head))
+    b = add_ring(shaft, half - head)
+    band(a, b)
+    for sign, base in ((1.0, b), (-1.0, a)):
+        flare = add_ring(head_width, sign * (half - head))
+        band(base, flare, flip=sign < 0)                   # the annulus under each head closes the shaft
+        tip = len(verts)
+        verts.append([0.0, 0.0, sign * half])
+        for i in range(sides):
+            j = (i + 1) % sides
+            faces.append((flare + i, flare + j, tip) if sign > 0 else (flare + j, flare + i, tip))
+    return np.array(verts, float), faces
+
+
+def tube_mesh(points, radius, sides=8):
+    """A round tube swept along a polyline. Returns (vertices, faces)."""
+    P = np.asarray(points, float)
+    tangents = np.gradient(P, axis=0)
+    tangents = tangents / np.linalg.norm(tangents, axis=1)[:, None]
+    ref = np.array([0.31, 0.57, 0.76])
+    up = unit(np.cross(tangents[0], ref if abs(tangents[0] @ unit(ref)) < 0.95 else [1.0, 0.0, 0.0]))
+    verts, faces = [], []
+    for k, (p, t) in enumerate(zip(P, tangents)):
+        up = unit(up - t * (up @ t))                       # carry the frame along, so the tube does not twist
+        side = np.cross(t, up)
+        for i in range(sides):
+            a = 2 * math.pi * i / sides
+            verts.append(p + (up * math.cos(a) + side * math.sin(a)) * radius)
+        if k:
+            for i in range(sides):
+                j = (i + 1) % sides
+                here, before = k * sides, (k - 1) * sides
+                faces.append((before + i, before + j, here + j, here + i))
+    return np.array(verts, float), faces
+
+
+def field_loops(semi_long=(0.66, 0.80, 0.96), semi_short=(0.17, 0.30, 0.44), planes=4, samples=56):
+    """Closed loops for the near field shared by two coupled dipoles, in a canonical frame: one chromophore
+    at the origin, the other at (0, 0, 1). Each loop encircles both, nested outwards, repeated around the
+    axis in `planes` directions. Scale by the separation to place them.
+
+    Loops, not arcs running end to end: an arc from one chromophore to the other reads as something
+    travelling between them, and in FRET nothing does - no photon is emitted or absorbed. **A symbol.** The
+    real near field is not a set of tubes, and nothing here is quantitative.
+    """
+    t = np.linspace(0.0, 2 * math.pi, samples)
+    out = []
+    for a, b in zip(semi_long, semi_short):
+        for k in range(planes):
+            phi = math.pi * k / planes
+            e = np.array([math.cos(phi), math.sin(phi), 0.0])
+            loop = e * (b * np.sin(t))[:, None]
+            loop[:, 2] = 0.5 + a * np.cos(t)
+            out.append(np.vstack([loop, loop[:1]]))
+    return out
+
+
 def reach_offsets(xyz, resi, loop_span, target, reach, falloff=4.0):
     """Per-atom offsets that bring an activation loop toward the kinase site: the loop's midpoint moves `reach`
     A toward `target`, residues either side follow with a Gaussian falloff from its ends, so nothing steps. Illustrative - 4M69's nearest MLKL

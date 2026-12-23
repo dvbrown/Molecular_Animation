@@ -75,6 +75,9 @@ TAG_SPREAD = 26.0                               # A above the C-termini that the
 TAG_CONVERGE = 0.35                             # how far each linker leans toward its partner, 0 = straight up
 BARREL_GAP = 3.0                                # A: the barrels are pushed apart until they clear by this
 PHOSPHATE_BALL = 0.34
+DIPOLE_LENGTH = 36.0                            # A: long enough to stand clear of its own barrel and be read
+DIPOLE_PULSE = 7.0                              # frames per cycle of the pulse: a symbol, ~1e14 x slower than real
+FIELD_RADIUS = 0.55                              # A: the coupling arcs' tube radius
 BARREL_TAU = 3.0                                # ns: how fast the barrels rock on their linkers
 LIPID_BOUNDS = 330.0                            # A: the bilayer's half-width
 MEMBRANE_AIM = 95.0                             # A above the bundles that the last beat is framed on
@@ -96,8 +99,8 @@ PARTNER_SPACING = 230.0                         # A between the two protomers wh
 # The other two tetramers, in stage coordinates: behind the hero as the last beats see it, so they stay soft
 # background instead of blurring across the front.
 TETRAMER_OFFSETS = [np.array([0.0, 0.0, 0.0]),
-                    np.array([-250.0, -150.0, 20.0]),
-                    np.array([235.0, -185.0, -10.0])]
+                    np.array([-205.0, -120.0, 20.0]),
+                    np.array([195.0, -150.0, -10.0])]
 TETRAMER_SPINS = [0.0, 118.0, -126.0]           # deg about Z, so the copies are not three identical poses
 TETRAMER_ENTRY = 260.0                          # A further out each extra tetramer starts before it gathers
 
@@ -236,6 +239,31 @@ def visible_while(objs, values):
     edges = np.nonzero(on[1:] != on[:-1])[0] + 1
     for obj in objs:
         visible(obj, [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2])])
+
+
+def pulse_keys(frames, envelope, period, floor=0.25):
+    """Per-frame values for an oscillating glow: `envelope` (one per frame) times a raised sine of `period`
+    frames. The real oscillation is ~1e14 Hz; this is a symbol, slowed to something an eye can follow."""
+    phase = 0.5 - 0.5 * np.cos(2 * math.pi * np.arange(frames) / period)
+    return np.asarray(envelope) * (floor + (1.0 - floor) * phase)
+
+
+def emissive_material(name, rgb, values, peak=1.0, ceiling=1.0):
+    """A glowing symbol (a dipole arrow, a coupling arc) whose brightness and opacity follow `values`, one
+    per frame. It fades out completely, so it is absent rather than dim when it is not wanted."""
+    m = look.flat_material(name, rgb, emission=0.0)
+    p = nodes_by_type(m.node_tree, 'BSDF_PRINCIPLED')
+    last = None
+    for f, v in enumerate(np.asarray(values), start=1):
+        if last is not None and abs(v - last) < 0.01 and 0 < f < len(values):
+            continue
+        last = v
+        p.inputs['Emission Strength'].default_value = float(v) * peak
+        p.inputs['Emission Strength'].keyframe_insert('default_value', frame=f)
+        p.inputs['Alpha'].default_value = float(min(1.0, v * 2.4)) * ceiling
+        p.inputs['Alpha'].keyframe_insert('default_value', frame=f)
+    m.surface_render_method = 'BLENDED'
+    return m
 
 
 def barrel_material(name, dark, lit, frames, alpha=None):
@@ -395,6 +423,99 @@ def build():
             face = cterm_world[other]
             M_barrel = S.barrel_placement(barrels[tag_role[ch]], chrom[tag_role[ch]], head, direction, face)
             tag_local[ch] = {'direction': direction, 'head': head, 'matrix': M_barrel}
+    # Nothing fixes a barrel's orientation on a flexible linker, and that orientation is what sets kappa^2,
+    # the orientation term of the Foerster rate. As first placed, the two hero dipoles came out nearly
+    # perpendicular (kappa^2 0.07 by the conjugated-ring axis): the geometry of a sensor that does NOT
+    # transfer, which drawing the arrows would put on screen against the film's own ideal case. So each pair
+    # is turned on the end of its linker until the two are near-parallel and side by side (Dan, 2026-12-23).
+    # Not the kappa^2 maximum: that is head to tail (kappa^2 4), where the two arrows lie along the line
+    # between them and the camera sees them end-on. Side by side gives kappa^2 about 1 - still well above the
+    # free-rotation 2/3 that FRET measurements assume - and reads on screen as two oscillators in step, which
+    # is the picture the beat has to carry. A staging choice: reported here and in record.md, and no rate or
+    # distance is claimed from it.
+    # Tried in order, and the first that leaves the two barrels clear of each other is taken: how nearly
+    # parallel the dipoles must be, how square to the line between them, and how far the barrels must stay
+    # apart. Being parallel is not on its own enough - two parallel dipoles both leaning 55 deg off that line
+    # cancel to kappa^2 0 - so both tolerances are needed to land near kappa^2 1.
+    COUPLING_TOLERANCES = [(0.97, 0.30, 9.0), (0.94, 0.38, 7.0), (0.88, 0.45, 5.0), (0.80, 0.50, BARREL_GAP)]
+    TILT, TILTS, ROLLS, SHORTLIST = 55.0, 5, 18, 20000
+
+    def turned_barrel(ch, tilt_x, tilt_y, roll):
+        """The barrel's placement turned about its own head: `roll` about the linker, then tilted off it."""
+        M, head = tag_local[ch]['matrix'], tag_local[ch]['head']
+        d = tag_local[ch]['direction']
+        side = S.unit(np.cross(d, [0.31, 0.57, 0.76]))
+        R = (S.axis_rotation(np.cross(d, side), tilt_y) @ S.axis_rotation(side, tilt_x)
+             @ S.axis_rotation(d, roll))
+        return matrix_from(R @ M[:3, :3], R @ (M[:3, 3] - head) + head)
+
+    def dipole_of(ch, M):
+        bar, mask = barrels[tag_role[ch]], chrom[tag_role[ch]]
+        return S.transition_dipole(bar, mask, M), St.transform(bar['xyz'][mask], M).mean(0)
+    angles = [(tx, ty, rz)
+              for tx in np.radians(np.linspace(-TILT, TILT, TILTS))
+              for ty in np.radians(np.linspace(-TILT, TILT, TILTS))
+              for rz in np.linspace(0, 2 * math.pi, ROLLS, endpoint=False)]
+    kappa_before, kappa_after, kappa_tried, kappa_angle, kappa_fit = {}, {}, {}, {}, {}
+    for pair in (('A', 'B'), ('C', 'D')):
+        a, b = pair
+        kappa_before[a + b] = round(S.orientation_factor(*[x for ch in pair for x in dipole_of(ch, tag_local[ch]['matrix'])][:2],
+                                                         dipole_of(b, tag_local[b]['matrix'])[1]
+                                                         - dipole_of(a, tag_local[a]['matrix'])[1]), 2)
+        # Which orientations clear the proteins at all does not depend on the partner, so that is settled
+        # first and only the survivors are paired up: the best couplings point the two barrels into each
+        # other, so a shortlist taken on kappa^2 alone is all clashes.
+        # A barrel hangs a 22 A linker off the C-terminus, so it rests close to its own protein by
+        # construction: the test here is that it does not pass through one, not that it stands clear.
+        near = np.vstack([extended[c] for c in TETRAMER_CHAINS])[::6]
+        probe = {ch: barrels[tag_role[ch]]['xyz'][::8] for ch in pair}
+        into_protein, clear = 2.0, BARREL_GAP + 0.5
+        cand, dropped = {}, {}
+        for ch in pair:
+            every = [turned_barrel(ch, *ang) for ang in angles]
+            keep = [M for M in every
+                    if float(np.linalg.norm(St.transform(probe[ch], M)[:, None] - near[None], axis=2).min()) >= into_protein]
+            if not keep:
+                best = max(float(np.linalg.norm(St.transform(probe[ch], M)[:, None] - near[None], axis=2).min())
+                           for M in every)
+                raise AssertionError(f'{ch}: every orientation runs into a protein; the best keeps '
+                                     f'{best:.1f} A over {len(every)} tried')
+            cand[ch], dropped[ch] = keep, len(every) - len(keep)
+        dip = {ch: [dipole_of(ch, M) for M in cand[ch]] for ch in pair}
+        axes = {ch: np.array([d for d, _ in dip[ch]]) for ch in pair}
+        mids = {ch: np.array([c for _, c in dip[ch]]) for ch in pair}
+        r = mids[b][None, :, :] - mids[a][:, None, :]
+        r = r / np.linalg.norm(r, axis=2)[:, :, None]
+        along_a, along_b = np.einsum('ijk,ik->ij', r, axes[a]), np.einsum('ijk,jk->ij', r, axes[b])
+        parallel = axes[a] @ axes[b].T
+        k2 = (parallel - 3 * along_a * along_b) ** 2
+        # Then walk down the couplings for the first pair that also clears the other barrel. Both tests are
+        # on every eighth atom against every sixth, with the gap widened to cover what that skips.
+        tried, chosen = 0, None
+        for near_parallel, square_on, apart in COUPLING_TOLERANCES:
+            score = np.where((np.abs(parallel) >= near_parallel) & (np.abs(along_a) <= square_on)
+                             & (np.abs(along_b) <= square_on), k2, -1.0)
+            if score.max() <= 0:
+                continue
+            for idx in np.argsort(score, axis=None)[::-1][:SHORTLIST]:
+                if score.flat[idx] <= 0:
+                    break
+                i_, j_ = (int(v) for v in np.unravel_index(idx, k2.shape))
+                tried += 1
+                Xa, Xb = St.transform(probe[a], cand[a][i_]), St.transform(probe[b], cand[b][j_])
+                if float(np.linalg.norm(Xa[:, None] - Xb[None], axis=2).min()) >= apart + 0.5:
+                    chosen, kappa_fit[a + b] = (i_, j_), {'parallel_within_deg': round(math.degrees(math.acos(near_parallel))),
+                                                          'square_within_deg': round(90 - math.degrees(math.acos(square_on))),
+                                                          'barrels_apart_A': apart}
+                    break
+            if chosen:
+                break
+        assert chosen is not None, f'no clear near-parallel pairing for {pair} in {tried} tries'
+        i_, j_ = chosen
+        kappa_after[a + b], kappa_tried[a + b] = round(float(k2[i_, j_]), 2), tried
+        kappa_angle[a + b] = round(math.degrees(math.acos(min(1.0, abs(float(parallel[i_, j_]))))), 1)
+        tag_local[a]['matrix'], tag_local[b]['matrix'] = cand[a][i_], cand[b][j_]
+
     # Do the two barrels of the hero dimer actually clear each other? Push them apart along the C-term axis
     # until they do, and report what it cost.
     for pair in (('A', 'B'), ('C', 'D')):
@@ -417,6 +538,23 @@ def build():
         St.transform(don['xyz'][chrom['donor']], tag_local['A']['matrix']).mean(0)
         - St.transform(acc['xyz'][chrom['acceptor']], tag_local['B']['matrix']).mean(0)))
     tag_report['chromophore_separation_A'] = round(chrom_sep, 1)
+    # Measured again at the end: the clearance push above moves the barrels, which moves the dipoles.
+    kappa_final = {}
+    for a, b in (('A', 'B'), ('C', 'D')):
+        (da, pa), (db, pb) = dipole_of(a, tag_local[a]['matrix']), dipole_of(b, tag_local[b]['matrix'])
+        kappa_final[a + b] = round(S.orientation_factor(da, db, pb - pa), 2)
+    dip_a, cen_a = dipole_of('A', tag_local['A']['matrix'])
+    dip_b, cen_b = dipole_of('B', tag_local['B']['matrix'])
+    tag_report['dipoles'] = {
+        'kappa2_as_placed': kappa_before, 'kappa2_chosen': kappa_after, 'kappa2_final': kappa_final,
+        'pairings_rejected_for_clearance': {k: v - 1 for k, v in kappa_tried.items()},
+        'between_dipoles_deg': round(math.degrees(math.acos(min(1.0, abs(float(S.unit(dip_a) @ S.unit(dip_b)))))), 1),
+        'between_the_two_dipoles_deg': kappa_angle, 'tolerance_met': kappa_fit,
+        'free_rotation_average': 0.67, 'head_to_tail_maximum': 4.0, 'parallel_side_by_side': 1.0,
+        'note': ('the barrels were turned on the ends of their linkers until the two dipoles are parallel '
+                 'and side by side, clearing both proteins and each other. Not the kappa^2 maximum (head to '
+                 'tail, 4.0): that geometry is read end-on by the camera. Nothing in any structure fixes '
+                 'this angle; kappa^2 is not used to compute a rate, and no distance or R0 is drawn')}
     tag_report['note'] = ('staging choice: nothing fixes a barrel\'s orientation on a flexible-ended fusion; '
                           'no distance is drawn on screen and none is compared with R0')
 
@@ -656,6 +794,15 @@ def build():
         key_rigid(objects[ch], np.array([loc for _, loc in poses[ch]]), [q for q, _ in poses[ch]])
 
     # ------------------------------------------------------------------ the tags: linker helix and barrel
+    # The donor's arrow starts at 'excite' and dies away across 'fret'; the acceptor's takes its place. They
+    # overlap, which is the point: the coupling is what hands the oscillation over.
+    dipole_envelope = {
+        'A': track([(1, 0.0), (T['excite'][0], 0.0), (T['excite'][1], 1.0), (T['fret'][0], 1.0),
+                    (T['fret'][1], 0.22), (B['dimer'][1] - 10, 0.0)]),
+        'B': track([(1, 0.0), (T['fret'][0], 0.0), (T['fret'][1], 1.0), (B['dimer'][1] - 10, 0.0)])}
+    field_envelope = track([(1, 0.0), (T['fret'][0] - 6, 0.0), (T['fret'][0] + 6, 1.0),
+                            (T['fret'][1] - 2, 1.0), (T['fret'][1] + 10, 0.0)])
+    dipole_local = {}
     tag_objects, tag_track, tag_parts = {}, {}, {}
     for ch in TETRAMER_CHAINS:
         role = tag_role[ch]
@@ -739,12 +886,29 @@ def build():
         set_modifier_inputs(md, {'Material': atoms_mat, 'Camera': camera, 'Target': aim, 'Slab': aim,
                                  'Cut': ctl_far, 'Look': ctl_mark, 'Path Control': ctl_far,
                                  'Cut Enable': 0.0})
-        for child in (lin_obj, bar_obj, c_obj):
+        children = [lin_obj, bar_obj, c_obj]
+        if ch in HERO:
+            # The transition dipole, drawn through the chromophore: the thing that oscillates, and whose angle
+            # to its partner decides whether the pair couples at all.
+            axis = S.transition_dipole(bar_local, cmask)
+            centre = bar_local['xyz'][cmask & np.isin(bar_local['name'], S.CONJUGATED)].mean(0)
+            av, af = S.arrow_mesh(DIPOLE_LENGTH, shaft=0.028, head=0.14, head_width=0.072, sides=16)
+            frame = np.vstack([S.unit(np.cross(axis, [0.31, 0.57, 0.76])), np.zeros(3), axis])
+            frame[1] = np.cross(frame[2], frame[0])
+            arrow = mesh.surface_mesh(PREFIX + 'Dipole' + ch, av @ frame + centre, af, None, col_main)
+            arrow.data.materials.append(emissive_material(
+                PREFIX + 'DipoleMat' + ch, SB.DIPOLE_RGB,
+                pulse_keys(FRAMES, dipole_envelope[ch], DIPOLE_PULSE, floor=0.62),
+                peak=SB.DIPOLE_EMISSION))
+            visible_while([arrow], dipole_envelope[ch])
+            children.append(arrow)
+            dipole_local[ch] = (centre, axis)
+        for child in children:
             child.parent = objects[ch]
         visible(c_obj, {'A': [(T['tag_join']['A'][0] + 14, FRAMES)],
                         'B': [(T['tag_join']['B'][0] + 14, T['second_away'][0] + 8), (T['second_back'][1] - 6, FRAMES)]
                         }.get(ch, [(T['join'][0] + 16, FRAMES)]))
-        tag_objects[ch] = (lin_obj, bar_obj, c_obj)
+        tag_objects[ch] = tuple(children)
 
         # The tag rides the C-terminus: its local transform follows the C-term's own frame through the morph, plus
         # that residue's thermal motion and a few degrees of give about the join. In 'tagging' the two hero tags
@@ -775,9 +939,44 @@ def build():
             locs.append(loc)
             rots.append(R)
             quats.append(quat(R))
-        for child in (lin_obj, bar_obj, c_obj):
+        for child in children:
             key_rigid(child, np.array(locs), quats)
         tag_track[ch] = (np.array(locs), rots)
+
+    # ------------------------------------------------------------------ the coupling between the two dipoles
+    def tag_point(ch, local_point):
+        """A point of the linker or barrel on every frame: those ride the C-terminus on a transform of their
+        own, on top of the protomer's own pose."""
+        tag_loc, tag_rot = tag_track[ch]
+        return np.array([np.array(q.to_matrix()) @ (tag_rot[f] @ local_point + tag_loc[f]) + loc
+                         for f, (q, loc) in enumerate(poses[ch])])
+    chromophore_track = {ch: tag_point(ch, dipole_local[ch][0]) for ch in HERO}
+
+    # The near field the two share, as nested loops around the pair. One mesh in a canonical frame (donor at
+    # the origin, acceptor at (0, 0, 1)), keyed onto the two chromophores each frame so it follows their
+    # thermal motion instead of being a fixed prop. Loops rather than lines running from one to the other:
+    # those read as something crossing the gap, and in FRET nothing does.
+    arc_verts, arc_faces = [], []
+    for arc in S.field_loops(semi_long=(0.62, 0.74, 0.88), semi_short=(0.15, 0.26, 0.38), planes=3):
+        v, f_ = S.tube_mesh(arc, FIELD_RADIUS / 56.0, sides=6)
+        arc_faces += [tuple(i + len(arc_verts) for i in face) for face in f_]
+        arc_verts += list(v)
+    field = mesh.surface_mesh(PREFIX + 'Coupling', np.array(arc_verts), arc_faces, None, col_main)
+    field.data.materials.append(emissive_material(PREFIX + 'CouplingMat', SB.FIELD_RGB,
+                                                  pulse_keys(FRAMES, field_envelope, DIPOLE_PULSE),
+                                                  peak=SB.FIELD_EMISSION, ceiling=SB.FIELD_ALPHA))
+    field.rotation_mode = 'QUATERNION'
+    for f in range(FRAMES):
+        a, b = chromophore_track['A'][f], chromophore_track['B'][f]
+        span = float(np.linalg.norm(b - a))
+        field.location = a
+        field.rotation_quaternion = Matrix(S.rotation_between([0.0, 0.0, 1.0], (b - a) / span).tolist()).to_quaternion()
+        field.scale = (span, span, span)
+        for path_ in ('location', 'rotation_quaternion', 'scale'):
+            field.keyframe_insert(path_, frame=f + 1)
+    SC.set_linear(field)
+    visible_while([field], field_envelope)
+    fret_separation = np.linalg.norm(chromophore_track['B'] - chromophore_track['A'], axis=1)
 
     # ------------------------------------------------------------------ RIPK3 and the phosphate transfers
     r_centre = ripk3['xyz'].mean(0)
@@ -990,26 +1189,17 @@ def build():
         return np.array([np.array(q.to_matrix()) @ shape_at(ch, f, mask).mean(0) + loc
                          for f, (q, loc) in enumerate(poses[ch])])
 
-    def tag_point(ch, local_point):
-        """The same for a point of the linker or barrel, which ride the C-terminus on a transform of their own."""
-        tag_loc, tag_rot = tag_track[ch]
-        return np.array([np.array(q.to_matrix()) @ (tag_rot[f] @ local_point + tag_loc[f]) + loc
-                         for f, (q, loc) in enumerate(poses[ch])])
-
     ca_only = name == 'CA'
     def domain(span):
         return (resi >= span[0]) & (resi <= span[1]) & ca_only
 
-    def chromophore_local(ch):
-        bar, mask = barrels[tag_role[ch]], chrom[tag_role[ch]]
-        return St.transform(St.transform(bar['xyz'][mask].mean(0)[None], tag_local[ch]['matrix']),
-                            np.linalg.inv(docked[ch]))[0]
     psk_ca = {ch: body_track(ch, psk & ca_only) for ch in TETRAMER_CHAINS}
     linker_mid = (cterm_world['A'] + tag_local['A']['head']) / 2
     anchors = {
         'fourhb': body_track('A', domain(SB.FOURHB)), 'brace': body_track('A', domain(BRACE_LABEL)),
         'psk': psk_ca['A'], 'ripk3': np.repeat(ripk3_label[None], FRAMES, 0),
-        'donor': tag_point('A', chromophore_local('A')), 'acceptor': tag_point('B', chromophore_local('B')),
+        'donor': chromophore_track['A'], 'acceptor': chromophore_track['B'],
+        'fret': (chromophore_track['A'] + chromophore_track['B']) / 2,
         'anp': np.repeat(gamma_centre[None], FRAMES, 0),
         'interface': (psk_ca['A'] + psk_ca['B']) / 2,
         'linker': tag_point('A', St.transform(linker_mid[None], np.linalg.inv(docked['A']))[0]),
@@ -1118,6 +1308,15 @@ def build():
                     'azimuth_that_puts_it_across_frame_deg': {
                         'mlkl <- ripk3': heading(off_ripk3), 'protomer A -> B': heading(cterm_world['B'] - cterm_world['A']),
                         'dimer 1 -> 2': heading(dimer_axis), 'entry A -> B': heading(entry_b[1] - released[1])}},
+        'fret_staging': {
+            'chromophore_separation_A': {'at_transfer': round(float(fret_separation[T['fret'][1] - 1]), 1),
+                                         'range_over_the_beat': [round(float(fret_separation[B['dimer'][0] - 1:B['dimer'][1]].min()), 1),
+                                                                 round(float(fret_separation[B['dimer'][0] - 1:B['dimer'][1]].max()), 1)]},
+            'forster_R0_A': SB.FORSTER_R0,
+            'dipole_arrow_length_A': DIPOLE_LENGTH, 'pulse_frames': DIPOLE_PULSE,
+            'note': ('the arrows are transition dipoles and the arcs are their near-field coupling: a symbol, '
+                     'slowed by ~1e14. No photon passes between the two barrels in FRET, and none is drawn. '
+                     'No distance is shown on screen and none is compared with R0')},
         'camera': {'aims': sorted(points), 'aperture_ratio': SB.APERTURE_RATIO},
         'objects': len(scene.objects), 'blend': str(BLEND_PATH), 'labels': label_result,
     }

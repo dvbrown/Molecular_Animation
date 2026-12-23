@@ -440,3 +440,74 @@ def test_the_first_beat_shows_no_tag_and_names_only_the_three_domains():
     first = [p for p in SB.LABELS['pointers'] if p[0] <= SB.BEATS['alone'][1]]
     assert {p[2] for p in first} == {'fourhb', 'brace', 'psk'}
     assert min(a for a, _ in SB.T['tag_join'].values()) > SB.BEATS['alone'][1]
+
+
+# --------------------------------------------------------------------------- the FRET symbol
+
+def test_orientation_factor_knows_the_textbook_geometries():
+    assert M.orientation_factor([0, 0, 1], [0, 0, 1], [0, 0, 1]) == pytest.approx(4.0)   # head to tail
+    assert M.orientation_factor([1, 0, 0], [1, 0, 0], [0, 0, 1]) == pytest.approx(1.0)   # parallel, side by side
+    assert M.orientation_factor([1, 0, 0], [0, 1, 0], [0, 0, 1]) == pytest.approx(0.0)   # perpendicular
+    assert M.orientation_factor([1, 0, 0], [-1, 0, 0], [0, 0, 1]) == pytest.approx(1.0)  # a dipole has no sign
+
+
+@pytest.mark.skipif(not have('5LTR', '7ZCT'), reason='fluorophores not fetched')
+def test_the_transition_dipole_follows_the_conjugated_ring_not_the_whole_residue():
+    """What the whole-residue axis got wrong: NRQ's saturated tail swings it off the chromophore (2026-12-23)."""
+    for pdb, resn in (('5LTR', M.DONOR_CHROMOPHORE), ('7ZCT', M.ACCEPTOR_CHROMOPHORE)):
+        t, _ = St.read_mmcif(PDB / f'{pdb}.cif')
+        t = St.first_conformer(St.select(t, (t['model'] == t['model'].min()) & (t['chain'] == 'A')))
+        mask = t['resn'] == resn
+        axis = M.transition_dipole(t, mask)
+        ring = mask & np.isin(t['name'], M.CONJUGATED)
+        ends = t['xyz'][mask & np.isin(t['name'], ['OH'])], t['xyz'][mask & np.isin(t['name'], ['C1', 'N2', 'C2'])]
+        assert len(ends[0]), pdb
+        along = M.unit(ends[0][0] - ends[1].mean(0))
+        assert abs(float(axis @ along)) > 0.9, (pdb, axis, along)
+        assert float(np.linalg.norm(np.ptp(t['xyz'][ring], axis=0))) > 6.0
+        rotated = M.axis_rotation([0.2, -0.5, 0.84], 0.9)
+        turned = M.transition_dipole({**t, 'xyz': t['xyz'] @ rotated.T}, mask)
+        assert abs(float(turned @ (rotated @ axis))) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_the_dipole_arrow_keeps_its_proportions_at_any_size():
+    """The radii are fractions of the length. Taken as absolute they made a 36 A arrow 0.085 A thick: a
+    hairline that vanished in the render (2026-12-23)."""
+    thin, thick = M.arrow_mesh(10.0), M.arrow_mesh(40.0)
+    assert np.ptp(thick[0][:, 0]) == pytest.approx(4 * np.ptp(thin[0][:, 0]))
+    assert np.ptp(M.arrow_mesh(30.0, shaft=0.1)[0][:, 0]) > 5.0
+
+
+def test_the_dipole_arrow_is_closed_symmetric_and_points_both_ways():
+    verts, faces = M.arrow_mesh(30.0)
+    assert np.isclose(verts[:, 2].max(), 15.0) and np.isclose(verts[:, 2].min(), -15.0)
+    assert np.allclose(verts.mean(0), 0.0, atol=1e-9)
+    edges = {}
+    for face in faces:
+        for a, b in zip(face, face[1:] + face[:1]):
+            edges[(min(a, b), max(a, b))] = edges.get((min(a, b), max(a, b)), 0) + 1
+    assert set(edges.values()) == {2}, 'an open mesh would show its hollow inside'
+
+
+def test_the_coupling_loops_enclose_both_chromophores_and_never_run_between_them():
+    """A line from one chromophore to the other would read as something crossing the gap. In FRET nothing
+    does: no photon is emitted or absorbed (Dan, 2026-12-23)."""
+    loops = M.field_loops()
+    for loop in loops:
+        assert np.allclose(loop[0], loop[-1], atol=1e-9), 'a loop has to close'
+        z = loop[:, 2]
+        assert z.min() < -0.05 and z.max() > 1.05, 'the loop must go round both, not stop at them'
+        across = np.linalg.norm(loop[:, :2], axis=1)
+        assert across.max() > 0.1
+        near_ends = across[(z > -0.02) & (z < 1.02)]
+        assert len(near_ends) == 0 or near_ends.min() > 1e-9
+    assert len({round(float(np.linalg.norm(x[:, :2], axis=1).max()), 3) for x in loops}) > 1
+
+
+def test_a_tube_has_no_seam_and_keeps_its_radius():
+    points = np.column_stack([np.sin(np.linspace(0, 2, 24)), np.zeros(24), np.linspace(0, 10, 24)])
+    verts, faces = M.tube_mesh(points, 0.5, sides=8)
+    assert len(verts) == 24 * 8 and len(faces) == 23 * 8
+    for k, p in enumerate(points):
+        ring = verts[k * 8:(k + 1) * 8]
+        assert np.allclose(np.linalg.norm(ring - p, axis=1), 0.5, atol=1e-9)

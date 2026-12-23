@@ -118,11 +118,11 @@ CAMERA = [
     (204, 'pair_free', 560, 4, 6, 50),
     # docking - in on the tagged copy and RIPK3
     (236, 'approach', 480, 0, 8, 50),
-    (288, 'complex', 290, 0, 8, 50),
+    (288, 'complex', 290, 0, -4, 50),
     # phospho - the kinase site for the transfers, then back as MLKL leaves
-    (316, 'kinase_site', 62, -4, 8, 65),
-    (376, 'kinase_site', 58, 10, 6, 65),
-    (410, 'released', 330, 32, 10, 50),
+    (316, 'kinase_site', 62, -2, -20, 65),
+    (376, 'kinase_site', 58, 8, -17, 65),
+    (410, 'released', 330, 32, 2, 50),
     # opening - widen as the molecule lengthens
     (424, 'released', 360, 40, 9, 50),
     (486, 'extended', 760, 76, 6, 50),
@@ -135,8 +135,8 @@ CAMERA = [
     (720, 'assembly', 780, 172, 8, 50),
     (768, 'assembly', 900, 194, 12, 42),
     # membrane - settle low, near the bilayer plane
-    (800, 'bilayer', 800, 204, 9, 45),
-    (840, 'bilayer', 740, 212, 6, 45),
+    (800, 'bilayer', 840, 204, 9, 45),
+    (840, 'bilayer', 820, 212, 6, 45),
 ]
 APERTURE_RATIO = 0.014          # shallow, but the acting residues stay sharp
 
@@ -161,6 +161,11 @@ DONOR_RGB = (58, 198, 72)       # mNeonGreen - the only saturated green in the f
 ACCEPTOR_RGB = (224, 48, 56)    # mScarlet3  - the only saturated red
 DONOR_DARK = (108, 150, 112)    # unexcited barrels: desaturated, so "dark" reads before the transfer
 ACCEPTOR_DARK = (152, 114, 116)
+# The dipole arrows and the loops of their shared field are mechanism, not fluorescence, so they stay out of
+# the green and red that carry the transfer. The arrows are near-ink so they read inside a lit barrel; the
+# loops are pale, because they surround the pair and would otherwise cage it.
+DIPOLE_RGB, FIELD_RGB = (46, 56, 72), (132, 142, 158)
+DIPOLE_EMISSION, FIELD_EMISSION, FIELD_ALPHA = 2.4, 0.35, 0.3
 PHOSPHO_RGB = (255, 217, 47)    # FFD92F bright yellow: the one accent, kept by each site after
 #                                 marking. Yellow because the orange accent vanished on protomer 1.
 NUCLEOTIDE_RGB = (196, 186, 170)
@@ -245,9 +250,10 @@ LABELS = {
         (424, 488, 'brace', 'The brace extends', (180, 40)),
         # dimer
         (584, 616, 'interface', 'Back-to-back interface', (190, -90)),
-        (606, 668, 'linker', '(EAAAK)₃ linker', (-200, 90)),
-        (616, 668, 'chrom_d', 'Donor chromophore', (-200, -110)),
-        (640, 668, 'chrom_a', 'Acceptor chromophore', (200, -110)),
+        (604, 640, 'linker', '(EAAAK)₃ linker', (-200, 90)),
+        (614, 644, 'chrom_d', 'Donor chromophore', (-200, -110)),
+        (646, 668, 'chrom_a', 'Acceptor chromophore', (200, -110)),
+        (640, 668, 'fret', 'FRET', (-150, 40)),
         # oligomer
         (726, 764, 'dimer_1', 'Dimer 1', (-170, -90)),
         (726, 764, 'dimer_2', 'Dimer 2', (170, -90)),
