@@ -127,6 +127,8 @@ Keep `shots.json` in step with the script: fps, count, render range, label pass,
 
 ## 7. Render the take
 
+These steps render on your own GPU. To render on a Slurm cluster, follow `hpc/README.md` instead: one job renders the take and its labels, and makes the films of step 8.
+
 1. Run `python pipeline.py render <name> --take take-01`. It renders on the GPU, skips frames that already exist, and refuses to continue a take whose blend has changed. Channelrhodopsin took about 19 s per frame, 2.7 h for 504 frames, so run it in the background.
 2. For loops, the render range includes the frame after the loop (`count + 1`) as a seam check. It must equal frame 1.
 3. Render the label pass separately: `python pipeline.py render <name> --overlay --take labels-01`. It is a cheap EEVEE pass of a few minutes.

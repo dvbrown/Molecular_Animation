@@ -3,6 +3,17 @@
 Blender 5.3.1, ffmpeg and Python live in one container image, so nothing is installed system-wide. The image matches
 the Blender that saves the `.blend` files on the Mac, not the repo's 5.2 pin, so `doctor` warns about the version.
 
+## Who does what
+| Where | Steps |
+| --- | --- |
+| Mac | script, build, stills, drafts and their approval; make `hpc/<shot>/` for a new film; commit and push; copy the `.blend` files to the cluster |
+| HPC | pull; check the scene; time three frames; then, once the film is approved for its final render, the whole take and its delivery |
+| Mac | copy the films back, watch them, finish `record.md` |
+
+- Git carries the scripts and `shots.json`. The `.blend` files, `renders/` and `delivery/` are ignored by git: copy them with `rsync`.
+- Agents prepare and check the jobs, give the exact `sbatch` command, and read the logs. The user submits.
+- Render a take entirely on the HPC: never mix Mac and HPC frames.
+
 Run every command below from the repo root. Logs go to `logs/`, one `.out` and one `.err` per job.
 
 | File | What it does |
@@ -17,7 +28,8 @@ Run every command below from the repo root. Logs go to `logs/`, one `.out` and o
 | `gpu_check.sh` | used by the GPU jobs: stops them if Blender finds no GPU |
 
 Each film has its own folder, `atom/` or `mlkl-fret/`; the commands below use ATOM. For a new film, copy a folder, then
-change `SHOT`, the job names, the example commands and, in `3_render.sbatch`, `--array` to one task per 40 frames.
+change `SHOT`, the job names, the example commands and, in `3_render.sbatch`, `--array` to one task per 40 frames
+(852 frames: `1-22`; 840 frames: `1-21`). The render steps themselves are only in `render.sh`.
 
 The GPU, partition, time and memory are the `#SBATCH` lines at the top of each script. They ask for one P100 per job;
 for another GPU, add for example `--gres=gpu:A30:1` after `sbatch`. Use one GPU type for a whole take.
@@ -37,10 +49,17 @@ Git ignores `.blend` files. Either copy them from the Mac (run this there):
 
 or build them here with `pipeline.py build <name>` inside the image. Never replace them partway through a take.
 
-## 3. Check a few stills
+If you copied them, check that both ends have the same files: `shasum -a 256 projects/<name>/*.blend` on the Mac,
+`sha256sum projects/<name>/*.blend` here.
+
+## 3. Check a few stills and time the render
     FRAMES="379 395 450" sbatch hpc/atom/5_still.sbatch
 
-They are written to `renders/<shot>/dev/`.
+They are written to `renders/<shot>/dev/`. Then render three frames of a busy beat, in a test take of their own:
+
+    TAKE=take-90 FRAMES=700-702 sbatch --array=1 hpc/atom/3_render.sbatch
+
+The `.out` file gives the minutes taken, from which to estimate the whole film. ATOM averaged 23 s a frame on a P100.
 
 ## 4. Render the film
 Set new numbers for `take` and `overlay.take` in the shot's `shots.json`, then:
@@ -52,7 +71,6 @@ and the last one to finish makes the films in `delivery/<shot>/`.
 
 - **A task failed or timed out:** `sbatch --array=7 hpc/atom/3_render.sbatch` runs task 7 again. Finished frames are skipped.
 - **Only the films failed:** `sbatch hpc/atom/4_deliver.sbatch`.
-- **Time a few frames first:** `TAKE=take-90 FRAMES=700-702 sbatch --array=1 hpc/atom/3_render.sbatch`.
 - **The labels fail** (EEVEE may not start on a headless node): render them on the Mac, copy `renders/<shot>/labels-NN/`
   here, then run `4_deliver.sbatch`.
 

@@ -32,6 +32,7 @@ Follow `docs/workflow.md`. It is the authority; the steps below are a checklist.
 6. **Preview.** Run `python pipeline.py preview <name>` and read the contact sheet. Run `python pipeline.py motion` on the preview folder. Then check the busiest moves on consecutive frames (`preview <name> --frames A-B --step 1 --percent 50`, then `motion`): stepped previews hide frame-scale jerks. Fix timing and motion before any final render.
 7. **Final.**
    - Run `python pipeline.py render <name> --take take-NN` in the background, then `--overlay --take labels-NN`.
+   - Or render on the cluster: make `hpc/<name>/` and follow `hpc/README.md`. Its job also delivers.
    - Point `shots.json` at both takes, then run `python pipeline.py deliver <name>`.
    - Decode a few delivered frames and look at them.
 8. **Record.** Complete `record.md` (model: `examples/channelrhodopsin/record.md`). Add general lessons to `docs/principles.md`, and general code to `molanim` with tests. If a Blender API surprised you, add it to `docs/blender-5.md`, `tools/api_probe.py` and `tools/bpy_lint.py` together.

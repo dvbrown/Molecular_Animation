@@ -42,7 +42,7 @@ Setup is in `docs/setup.md`.
 3. Fetch any further structures with `python pipeline.py pdb <IDs>`. Inspect their chains, alt-locs, assemblies and ligands, and verify the facts you will animate.
 4. Make the script yours, using `molanim` and the case study as needed. Then run `python pipeline.py build <name>`, and read `RESULT` and the notes printed after it.
 5. Do look-dev on stills (`pipeline.py still`) and view them. Then render a preview (`pipeline.py preview`) and review its contact sheet and `pipeline.py motion`, and check the busiest moves on consecutive frames (`preview --frames A-B --step 1`).
-6. Render the final take and the label pass (`pipeline.py render`), then run `pipeline.py deliver <name>`.
+6. Render the final take and the label pass (`pipeline.py render`), then run `pipeline.py deliver <name>`. To render on the cluster instead, give the film its `hpc/<name>/` folder and follow `hpc/README.md`; its job does all three.
 7. Complete `record.md`: the status, numbers, evidence per beat, checks with their method, and known limits.
 
 ## Layout
@@ -55,6 +55,7 @@ Setup is in `docs/setup.md`.
 | `templates/shot/` | The scaffold copied by `pipeline.py new` |
 | `assets/pdb/` | mmCIF structures from RCSB, with `SHA256SUMS` (shared by all projects) |
 | `tools/` | `render.py` (inside Blender), `encode.py`, `bpy_lint.py` (stale Blender APIs, no Blender needed), `api_probe.py` (the 5.2 API facts, inside Blender), the MCP smoke test, the Windows MCP launcher |
+| `hpc/` | Slurm jobs and container for final renders on the cluster: shared scripts, and one folder per film (`hpc/<shot>/`). Start at `hpc/README.md` |
 | `tests/` | pytest suite for the pure layer, the case-study science and the lint; runs in CI without Blender |
 | `references/` | Local reference media (git-ignored) |
 | `renders/<shot>/` | `dev/` stills, `preview-NN/`, `take-NN/`, `labels-NN/` (git-ignored) |
@@ -75,6 +76,7 @@ Setup is in `docs/setup.md`.
 | Preview sequence | `python pipeline.py preview <shot> [--frames A-B] [--step 4 --percent 25 --samples 16]` (writes a contact sheet) |
 | Final take | `python pipeline.py render <shot> --take take-NN [--frames A-B]` (resumable; `--overlay --take labels-NN` for labels) |
 | Inspect a sequence | `python pipeline.py sheet <dir>`, `python pipeline.py motion <dir> [--loop N]` |
+| Final take on the HPC | `sbatch hpc/<shot>/3_render.sbatch` on the cluster: frames, labels and delivery (`hpc/README.md`) |
 | Encode and verify | `python pipeline.py deliver <shot>` |
 | Reproducibility | `python -m pytest tests`, `python pipeline.py smoke`, `python pipeline.py check <shot>` (renders a poster frame and compares it with the delivered poster) |
 
